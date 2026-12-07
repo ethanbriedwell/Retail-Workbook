@@ -601,7 +601,10 @@ const loadedMonths = () => MONTHS.filter(m => feed.months[m]);
 function dateText(iso, short) {
   if (!iso) return "—";
   const d = new Date(iso), h = d.getUTCHours(), day = `${MONTH_SHORT[d.getUTCMonth()]} ${d.getUTCDate()}`;
-  return short ? day : `${day}, ${d.getUTCFullYear()} · ${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+  if (short) return day;
+  // Walks entered without a time (midnight) show the date only.
+  const time = h === 0 && d.getUTCMinutes() === 0 ? "" : ` · ${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+  return `${day}, ${d.getUTCFullYear()}${time}`;
 }
 const cell = (v, pct, cls = "") => `<td class="${cls}${v === null || v === undefined ? " none" : ""}">${fmt(v, pct)}</td>`;
 const diff = (a, b) => a === null || a === undefined || b === null || b === undefined ? null : r1(a) - r1(b);   // compared at the reported precision
