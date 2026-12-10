@@ -159,6 +159,7 @@
   .sheet tr.me > * { background: var(--at-tint); }
   .sheet tr.total > * { border-top: 1.5px solid var(--cn-primary); border-bottom: 0; font-weight: 600; background: var(--cn-surface-alt); }
   .sheet td.sep, .sheet th.sep { border-left: 1px solid var(--line); }
+  .sheet.tight tbody th, .sheet.tight tbody td { padding-top: 2px; padding-bottom: 2px; }
   .drivers td.bar { width: 34%; padding-right: 10px; }
   .track { position: relative; height: 9px; background: var(--tint); border-radius: 2px; }
   .track i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--cn-data); border-radius: 2px; }
@@ -180,6 +181,19 @@
   .focus b.h { display: block; font-size: 12px; color: var(--cn-primary); margin-bottom: 3px; }
   .focus ol, .focus ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
   .focus .measure { margin-top: 4px; color: var(--cn-text-muted); }
+  .fb-sum { font-size: 11px; line-height: 1.4; }
+  .fb-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .fb-col h3 { font-size: 8.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--cn-text-muted); font-weight: 600; margin-bottom: 2px; }
+  .fb-theme { display: grid; grid-template-columns: 1fr 80px 20px; gap: 8px; align-items: center; padding: 1px 0; }
+  .fb-theme b { font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; }
+  .fb-col.fb-pos .track i { background: var(--cn-success); }
+  .fb-col.fb-neg .track i { background: var(--cn-accent); }
+  .quote { margin-top: 5px; padding-left: 9px; border-left: 3px solid var(--cn-success); font-style: italic; }
+  .fb-col.fb-neg .quote { border-left-color: var(--cn-accent); }
+  .quote span { font-style: normal; color: var(--cn-text-muted); font-size: 9.5px; }
+  .fb-foot { display: flex; flex-direction: column; gap: 4px; }
+  .fb-foot .lbl { font-weight: 600; color: var(--cn-primary); align-self: center; }
+  .fb-foot .note { color: var(--cn-text-muted); font-size: 9.5px; align-self: center; }
   .sheet-foot { margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; border-top: 1px solid var(--line); padding-top: 6px; font-size: 8.5px; color: var(--cn-text-muted); }
   .sheet-foot .notes { max-width: 70%; }
   .sheet-foot .right { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
@@ -223,6 +237,12 @@
   .data td.none { color: var(--cn-neutral); }
   .data .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 10px; font-size: 0.72rem; color: var(--cn-text-muted); }
   .data .region { color: var(--cn-text-muted); font-weight: 400; }
+  .data td.wrap { white-space: normal; min-width: 300px; line-height: 1.35; }
+  .data td.tags { min-width: 200px; }
+  .data .tag.pos { color: #3B5C25; border-color: var(--cn-success); margin: 1px 2px 1px 0; }
+  .data .tag.neg { color: var(--cn-accent); border-color: var(--cn-accent); margin: 1px 2px 1px 0; }
+  .data td.neg { color: var(--cn-accent); font-weight: 600; }
+  .info { border-left: 4px solid var(--cn-data); background: var(--cn-surface); padding: 12px 16px; }
 
   @media print {
     @page { size: letter portrait; margin: 0; }
@@ -248,7 +268,7 @@
   <label class="pick needs-data">Month <select id="monthSel"></select></label>
   <span class="fit needs-data" id="fitFront"></span>
   <span class="fit needs-data" id="fitBack"></span>
-  <label class="btn quiet file-btn">Import workbook<input type="file" id="fileInput" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+  <label class="btn quiet file-btn">Import files<input type="file" id="fileInput" multiple accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
   <button type="button" class="btn quiet needs-data" id="saveBtn">Save a copy to share</button>
   <button type="button" class="btn needs-data" id="printBtn">Print / Save PDF</button>
 </div>
@@ -464,6 +484,7 @@ function parseFeed(book, fileName) {
 
   for (const sheet of book.sheets) {
     const n = norm(sheet.name);
+    if (isFeedbackSheet(sheet)) continue;   // read separately by parseFeedback
     if (/goal/.test(n)) parseGoals(sheet);
     else if (MONTHS.includes(n.slice(0, 3))) parseMonth(sheet, n.slice(0, 3));
   }
@@ -572,6 +593,278 @@ function parseFeed(book, fileName) {
 
 
 /* =========================================================================
+ * Guest feedback — the Medallia comment pull, imported on its own or as a sheet in the numbers workbook
+ * ========================================================================= */
+const LISTENS = /listens/i;
+const FB_RATINGS = [
+  { key: "friendly",    match: /friendl/ },
+  { key: "efficient",   match: /efficien/ },
+  { key: "cleanliness", match: /clean.*(inside|store)/ },
+  { key: "quality",     match: /quality/ },
+  { key: "restroom",    match: /clean.*restroom/ }
+];
+const isFeedbackSheet = sheet => findRow(sheet.rows, t => /response date|reasons for your score/.test(t)) >= 0;
+
+function parseFeedback(book, fileName) {
+  const out = { fileName, rows: [], sheets: [] };
+  for (const sheet of book.sheets) {
+    if (!isFeedbackSheet(sheet)) continue;
+    const hr = findRow(sheet.rows, t => /response date|reasons for your score/.test(t));
+    const head = headerMap(sheet.rows[hr]);
+    const col = re => { const h = head.find(h => re.test(h.t)); return h ? h.c : -1; };
+    const c = { date: col(/date/), loc: col(/location|^unit$/), text: col(/reasons|comment/), found: col(/find everything/), missing: col(/not available|wanting to purchase/), type: col(/survey type/) };
+    const rc = {};
+    FB_RATINGS.forEach(r => { rc[r.key] = col(r.match); });
+    for (let r = hr + 1; r < sheet.rows.length; r++) {
+      const row = sheet.rows[r];
+      if (!row) continue;
+      const name = c.loc >= 0 && typeof row[c.loc] === "string" ? tidy(row[c.loc]) : "";
+      const iso = c.date >= 0 && row[c.date] != null ? excelDate(row[c.date], book.date1904) : null;
+      if (!name || !iso) continue;
+      const r10 = {};
+      FB_RATINGS.forEach(x => { const v = rc[x.key] >= 0 ? numOf(row[rc[x.key]]) : null; r10[x.key] = v !== null && v >= 0 && v <= 10 ? v : null; });
+      const fv = c.found >= 0 ? row[c.found] : null, fn = numOf(fv);
+      const found = fn === 1 || /^y/i.test(String(fv ?? "")) ? true : fn === 2 || /^n/i.test(String(fv ?? "")) ? false : null;
+      out.rows.push({
+        d: iso, key: locKey(name), name: locShort(name),
+        type: c.type >= 0 && row[c.type] != null ? tidy(String(row[c.type])) : "",
+        c: c.text >= 0 && row[c.text] != null ? String(row[c.text]).trim() : "",
+        r: r10, found,
+        missing: c.missing >= 0 && row[c.missing] != null ? tidy(String(row[c.missing])) : ""
+      });
+    }
+    out.sheets.push(sheet.name);
+  }
+  return out.sheets.length ? out : null;
+}
+
+// Files each response under its fiscal month and checks it against the Medallia counts.
+function mergeFeedback(f, fb) {
+  const byMonth = {}, skipped = [];
+  fb.rows.forEach(x => {
+    const d = new Date(x.d), mi = d.getUTCMonth();
+    if (f.fy !== null && ((mi >= 9 ? d.getUTCFullYear() + 1 : d.getUTCFullYear()) % 100) !== f.fy) { skipped.push(x); return; }
+    const m = MONTH_SHORT[mi].toLowerCase();
+    (byMonth[m] || (byMonth[m] = [])).push(x);
+  });
+  f.feedback = f.feedback || {};
+  vocab = null;
+  Object.assign(f.feedback, byMonth);
+  const months = MONTHS.filter(m => byMonth[m]), kept = fb.rows.length - skipped.length;
+  const listens = fb.rows.filter(x => LISTENS.test(x.type)).length;
+  const notes = [{ text: `Guest feedback read from ${fb.fileName} (${fb.sheets.join(", ")}): ${kept} responses for ${months.map(mon).join(", ") || "no months"}, ${fb.rows.filter(x => x.c).length} with comments.`
+    + (listens ? ` ${listens} are Choctaw Listens responses; they're left out of the summary unless you include them in Edit.` : "") }];
+  if (skipped.length) notes.push({ warn: true, text: `${skipped.length} feedback responses are dated outside ${fyText(f.fy)} and weren't imported.` });
+  months.forEach(m => {
+    const d = f.months[m];
+    if (!d) { notes.push({ warn: true, text: `Guest feedback includes ${mon(m)}, but the numbers workbook has no ${mon(m)} results yet.` }); return; }
+    const cnt = {};
+    byMonth[m].filter(x => !LISTENS.test(x.type)).forEach(x => { cnt[x.key] = (cnt[x.key] || 0) + 1; });
+    const diffs = d.medallia.filter(x => x.responses !== null && (cnt[x.key] || 0) !== x.responses).map(x => `${x.name} (${cnt[x.key] || 0} vs. ${x.responses})`);
+    const unknown = [...new Set(byMonth[m].filter(x => !d.medallia.some(y => y.key === x.key)).map(x => x.name))];
+    if (diffs.length) notes.push({ text: `${mon(m)}: Retail feedback responses differ from Medallia's # of records at ${diffs.join(", ")}.` });
+    if (unknown.length) notes.push({ warn: true, text: `${mon(m)}: feedback for ${unknown.join(", ")} has no matching Medallia row.` });
+  });
+  f.feedbackNotes = notes;
+}
+
+// Themes found in comment sentences. Each counts once per comment, as praise or as a concern.
+const THEMES = [
+  { key: "staff",    label: "Team member service",          driver: "friendly",    re: /friendl|\bnice\b|helpful|polite|courteous|welcom|greet|smil|\bsweet\b|\brude|attitude|ignor|customer service|\bstaff\b|employee|cashier|clerk|personnel|team member|\bmanager\b|\bgm\b|\bpeople\b/i },
+  { key: "speed",    label: "Speed and checkout",           driver: "efficient",   re: /\bfast\b|quick|\blines?\b|\bwait|\bslow|efficien|took forever|register|checkout|check out|prepa(y|id)/i },
+  { key: "clean",    label: "Store cleanliness",            driver: "cleanliness", re: /clean|dirty|filth|trash|messy|spotless|tidy|sparkl|nasty|sticky/i, unless: /restroom|bathroom|toilet|men'?s room/i },
+  { key: "restroom", label: "Restrooms",                    driver: "restroom",    re: /restroom|bathroom|toilet|\bstalls?\b|urinal|soap|paper towel/i },
+  { key: "food",     label: "Food and deli",                driver: "quality",     re: /\bfood|\bdeli\b|hot ?box|hot case|chicken|burger|fries|pizza|sandwich|breakfast|burrito|corn ?dogs?|\bfish\b|biscuit|gravy|\bcook|kitchen|cinnamon roll|crispito|salad|\btacos?\b|quesadilla|brisket|\bpork\b|\bmeals?\b|lunch|dinner|tenders?\b|\bwings\b/i },
+  { key: "avail",    label: "Product availability",         re: /out of (?!town|state|the way|my way)|sold out|didn'?t have|did not have|don'?t have|do not have|no longer|selection|variety|in stock|out of stock|\bcarry\b|couldn'?t find|could not find/i },
+  { key: "drinks",   label: "Coffee and fountain drinks",   re: /coffee|fountain|\bdrinks?\b|\bsodas?\b|\bice\b|cappuccino|\bcokes?\b|pepsi|dr\.? pepper|\btea\b|\bcups?\b/i },
+  { key: "fuel",     label: "Fuel and pumps",               re: /\bpumps?\b|\bgas\b|\bfuel|diesel|air (gauge|gage|machine)/i },
+  { key: "price",    label: "Prices and rewards",           re: /\bprices?\b|expensive|overpriced|\bcheap|\bcost|\bcharg|discount|reward|\bpoints\b|coupon|\bdeals?\b/i },
+  { key: "hours",    label: "Food service hours",           re: /on break|break time|not cooking|stopped cooking|quit cooking|\bclosed\b|after \d ?(pm|p\.m)/i },
+  { key: "lang",     label: "Choctaw language and culture", re: /halito|yakoke|chahta|chatha|choctaw (language|word|greeting|heritage)/i }
+];
+const POS_WORDS = /\b(great|good|friendly|nice|clean|fast|quick|love|loved|awesome|excellent|best|amazing|helpful|fresh|wonderful|always|polite|welcoming|perfect|delicious|enjoy\w*|fantastic|courteous|spotless|happy|recommend|smil\w*|sweet|kind|sparkling)\b/gi;
+const NEG_WORDS = /\b(not|no|never|rude|dirty|slow|cold|dry|old|hard|horrible|terrible|worst|bad|disgust\w*|nasty|lousy|ridiculous|overpriced|expensive|broken|wrong|odd|poor|filthy|out|didn'?t|doesn'?t|don'?t|wasn'?t|won'?t|isn'?t|can'?t|couldn'?t|ignored|waited|forever|disappoint\w*|unfriendly|unclean|sticky|stale|soggy|burnt)\b/gi;
+const PROFANE = /\b(suck\w*|bs|damn\w*|hell|shit\w*|crap\w*|wtf|ass|pissed)\b/i;
+// Comments that read as a team member writing about their job aren't quoted or used for recognition.
+const INTERNAL = /\bi work (here|at|for)\b|\bhired\b|my (job|position)|\bposition\b|looking for a different|\bemployees? here\b/i;
+
+const infoCache = new WeakMap();
+function commentInfo(x) {
+  if (infoCache.has(x)) return infoCache.get(x);
+  const vals = Object.values(x.r).filter(v => v !== null);
+  const mean = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null;
+  const bias = mean === null ? 0 : (mean - 7.5) / 1.5;
+  const hits = {};
+  x.c.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(s => s.length > 2).forEach(s => {
+    const score = (s.match(POS_WORDS) || []).length - 1.5 * (s.match(NEG_WORDS) || []).length + bias;
+    const pol = score >= 0.5 ? "pos" : score <= -0.5 ? "neg" : null;
+    if (!pol) return;
+    THEMES.forEach(t => {
+      if (!t.re.test(s) || (t.unless && t.unless.test(s))) return;
+      if (!hits[t.key] || (pol === "neg" && hits[t.key].pol === "pos")) hits[t.key] = { pol, s };   // a complaint outweighs praise
+    });
+  });
+  if (x.found === false && !(hits.avail && hits.avail.pol === "neg")) hits.avail = { pol: "neg", s: x.missing || "" };
+  let tone = mean === null ? null : mean >= 9 ? "pos" : mean <= 6 ? "neg" : "mixed";
+  if (tone === null && x.c) {
+    const p = Object.values(hits).filter(h => h.pol === "pos").length, n = Object.values(hits).filter(h => h.pol === "neg").length;
+    tone = p && n ? "mixed" : p ? "pos" : n ? "neg" : null;
+  }
+  const info = { mean, tone, hits, internal: INTERNAL.test(x.c) };
+  infoCache.set(x, info);
+  return info;
+}
+
+const andList = a => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
+function quoteText(c, s) {
+  const full = c.replace(/\s+/g, " ").trim();
+  if (full.length <= 210) return full;
+  const part = (s || "").replace(/\s+/g, " ").trim();
+  const t = part.length >= 25 ? part : full;
+  return t.length <= 210 ? t : t.slice(0, 205).replace(/\s+\S*$/, "") + "…";
+}
+// Picks readable quotes: no profanity, not a staff member writing about their job, and near a comfortable length.
+function pickQuotes(items, n, used, pol) {
+  const seen = new Set();
+  return items.filter(({ x }) => x.c && !used.has(x) && !commentInfo(x).internal && !PROFANE.test(x.c))
+    .map(({ x, s }) => ({ x, q: quoteText(x.c, s) }))
+    .filter(o => o.q.length >= 25 && !seen.has(o.x) && seen.add(o.x))
+    .sort((a, b) => {
+      const fit = o => -Math.abs(o.q.length - 120) / 40 + (pol === "neg" ? 10 - (commentInfo(o.x).mean ?? 5) : (commentInfo(o.x).mean ?? 5)) / 2;
+      return fit(b) - fit(a);
+    })
+    .slice(0, n)
+    .map(o => { used.add(o.x); return o; });
+}
+
+// Team member names given in positive comments, e.g. "Cashier Stewart" or "Shaina was friendly". Leaders should verify them.
+const NAME_CUES = [
+  /\b(?:[Cc]ashier|[Cc]lerk|[Mm]anager|[Aa]ssociate|[Ee]mployee|[Ss]erver|[Ww]aitress|[Ww]aiter|[Aa]ttendant|[Cc]ook|[Ll]ady|[Gg]entleman|[Gg]irl|[Gg]uy|[Nn]amed|[Nn]ame is|[Nn]ame was)[,:]?\s+([A-Z][a-z]{2,})\b/g,
+  /\b(?:[Tt]hank(?:s| you)(?: to)?|[Ll]ove (?:ya|you)|[Ss]hout ?out to|[Kk]udos to|[Aa]sk for)[,]?\s+([A-Z][a-z]{2,})\b/g,
+  /\b([A-Z][a-z]{2,}),? (?:at the (?:register|counter|front|deli|desk)|was (?:very |so |really |extremely |super )?(?:friendly|helpful|nice|kind|polite|great|awesome|amazing|wonderful|courteous|sweet|efficient|fast|attentive|professional)|is (?:the best|always|so|very)|helped|went (?:above|out of))/g
+];
+let vocab = null;
+function commonWords() {
+  if (vocab) return vocab;
+  vocab = new Set();
+  Object.values(feed.feedback || {}).forEach(rows => rows.forEach(x => (x.c.match(/\b[a-z]{3,}\b/g) || []).forEach(w => vocab.add(w))));
+  ["choctaw", "travel", "plaza", "halito", "yakoke", "chahta", "chatha", "nation", "mercantile", "hochatown", "oklahoma", "texas", "arkansas"].forEach(w => vocab.add(w));
+  Object.keys(REGION).forEach(k => k.split(" ").forEach(w => vocab.add(w)));
+  return vocab;
+}
+function namesIn(x) {
+  const out = new Set(), common = commonWords();
+  NAME_CUES.forEach(re => { re.lastIndex = 0; let m; while ((m = re.exec(x.c))) if (!common.has(m[1].toLowerCase())) out.add(m[1]); });
+  return [...out];
+}
+
+function feedbackFor(scope, m) {
+  const all = feed.feedback && feed.feedback[m];
+  if (!all) return null;
+  const inc = !!feed.report.includeListens;
+  const rows = all.filter(x => inScope(x.key, scope) && (inc || !LISTENS.test(x.type)));
+  const left = inc ? 0 : all.filter(x => inScope(x.key, scope) && LISTENS.test(x.type)).length;
+  const withC = rows.filter(x => x.c);
+  const tones = { pos: 0, neg: 0, mixed: 0 };
+  withC.forEach(x => { const t = commentInfo(x).tone; if (t) tones[t]++; });
+  const themes = THEMES.map(t => ({ key: t.key, label: t.label, driver: t.driver, pos: [], neg: [] }));
+  rows.forEach(x => Object.entries(commentInfo(x).hits).forEach(([k, h]) => themes.find(t => t.key === k)[h.pol].push({ x, s: h.s })));
+  const low = {};
+  DRIVERS.forEach(d => {
+    const rated = rows.filter(x => x.r[d.key] !== null);
+    low[d.key] = { rated: rated.length, low: rated.filter(x => x.r[d.key] <= 6).length, items: rated.filter(x => x.r[d.key] <= 6).map(x => ({ x, s: "" })) };
+  });
+  const missing = [];
+  rows.forEach(x => { if (x.missing && !/^(n\/?a|none|no|nothing)$/i.test(x.missing)) missing.push({ t: x.missing, name: x.name }); });
+  const names = [];
+  rows.filter(x => x.c && !commentInfo(x).internal && (commentInfo(x).mean ?? 0) >= 8).forEach(x => namesIn(x).forEach(n => {
+    const e = names.find(o => o.n === n && o.loc === x.name);
+    if (e) e.k++; else names.push({ n, loc: x.name, k: 1 });
+  }));
+  const negByLoc = {};
+  withC.filter(x => commentInfo(x).tone === "neg").forEach(x => { negByLoc[x.name] = (negByLoc[x.name] || 0) + 1; });
+  return {
+    rows, withC: withC.length, tones, themes, low, missing, names, negByLoc, left,
+    notFound: rows.filter(x => x.found === false).length,
+    lang: themes.find(t => t.key === "lang").pos.length,
+    locs: new Set(rows.map(x => x.key)).size
+  };
+}
+
+function feedbackSummary(F, M) {
+  const s = [];
+  s.push(`${F.rows.length} ${MONTH_LONG[M.m]} ${F.rows.length === 1 ? "survey" : "surveys"}${M.many ? ` from ${F.locs} locations` : ""}; ${F.withC} with comments (${F.tones.pos} positive, ${F.tones.neg} negative, ${F.tones.mixed} mixed).`);
+  const top = pol => F.themes.filter(t => t[pol].length).sort((a, b) => b[pol].length - a[pol].length).slice(0, 2);
+  const praised = top("pos"), raised = top("neg");
+  if (praised.length) s.push(`Guests most often praised ${andList(praised.map(t => `${t.label.toLowerCase()} (${t.pos.length})`))}.`);
+  s.push(raised.length ? `The most common concerns were ${andList(raised.map(t => `${t.label.toLowerCase()} (${t.neg.length})`))}.` : "No concerns came up in the comments.");
+  if (M.many) {
+    const [loc, k] = Object.entries(F.negByLoc).sort((a, b) => b[1] - a[1])[0] || [];
+    if (k >= 2) s.push(`${loc} had the most negative comments (${k}).`);
+  }
+  if (M.worst && F.low[M.worst.key].rated) s.push(`${F.low[M.worst.key].low} of ${F.low[M.worst.key].rated} guests rated ${M.worst.label.toLowerCase()}, the watch area, 0–6.`);
+  if (F.notFound) s.push(`${F.notFound} ${F.notFound === 1 ? "guest" : "guests"} couldn't find everything they wanted.`);
+  if (F.lang) s.push(`${F.lang} ${F.lang === 1 ? "comment mentions" : "comments mention"} Choctaw language or heritage.`);
+  return s.join(" ");
+}
+
+// level 0 = full; each step drops detail until the back page fits.
+function commentsHtml(M, level) {
+  const F = M.fb;
+  if (!F) return "";
+  const head = `<h2><span class="num">${M.nums.fb}</span>Guest Comments<span class="hint">Medallia comment pull · ${F.rows.length} surveys · ${F.withC} comments${F.left ? ` · ${F.left} Choctaw Listens left out` : ""}</span></h2>`;
+  if (!F.rows.length) return `<section class="sec">${head}<p class="none">No guest feedback for ${esc(scopeShort(M.scope))} in ${esc(MONTH_LONG[M.m])}.</p></section>`;
+  const typedSum = typed("fbsum");
+  const sum = `<p class="fb-sum">${esc(typedSum ? typedSum.join(" ") : feedbackSummary(F, M))}</p>`;
+  if (level >= 4) return `<section class="sec">${head}${sum}</section>`;
+  const used = M.used, nTheme = level === 0 ? 4 : 3, nQuote = level === 0 ? 2 : level === 1 ? 1 : 0;
+  const col = pol => {
+    const list = F.themes.filter(t => t[pol].length).sort((a, b) => b[pol].length - a[pol].length).slice(0, nTheme);
+    const max = list.length ? list[0][pol].length : 1;
+    const quotes = nQuote ? pickQuotes(list.flatMap(t => t[pol]), nQuote, used, pol) : [];
+    return `<div class="fb-col fb-${pol}"><h3>${pol === "pos" ? "What guests praised" : "What guests raised"}</h3>
+      ${list.length ? list.map(t => `<div class="fb-theme"><span>${esc(t.label)}</span><div class="track"><i style="width:${Math.round(t[pol].length / max * 100)}%"></i></div><b>${t[pol].length}</b></div>`).join("") : `<p class="none">${pol === "pos" ? "No praise themes this month." : "No concerns this month."}</p>`}
+      ${quotes.map(o => `<div class="quote">“${esc(o.q)}”${M.many ? ` <span>${esc(o.x.name)}</span>` : ""}</div>`).join("")}</div>`;
+  };
+  let foot = "";
+  if (level <= 2) {
+    const miss = F.missing.slice(0, 6).map(o => `<span class="chip">${esc(o.t.length > 42 ? o.t.slice(0, 40).replace(/\s+\S*$/, "") + "…" : o.t)}${M.many ? ` · ${esc(o.name)}` : ""}</span>`).join("");
+    const names = F.names.slice(0, 8).map(o => `<span class="chip"><b>${esc(o.n)}</b>${M.many ? ` · ${esc(o.loc)}` : ""}${o.k > 1 ? ` · ${o.k}×` : ""}</span>`).join("");
+    foot = `<div class="fb-foot">
+      ${miss ? `<div class="chips"><span class="lbl">Couldn't find:</span>${miss}${F.missing.length > 6 ? `<span class="chip">+${F.missing.length - 6} more</span>` : ""}</div>` : ""}
+      ${names ? `<div class="chips"><span class="lbl">Named in positive comments:</span>${names}<span class="note">Verify before recognizing.</span></div>` : ""}
+    </div>`;
+  }
+  return `<section class="sec">${head}${sum}${level <= 3 ? `<div class="fb-cols">${col("pos")}${col("neg")}</div>` : ""}${foot}</section>`;
+}
+// The voice behind the watch area: a comment from a guest who rated that driver 0–6.
+function watchQuote(M) {
+  if (!M.fb || !M.worst) return null;
+  const theme = THEMES.find(t => t.driver === M.worst.key);
+  const items = M.fb.low[M.worst.key].items.filter(({ x }) => x.c && theme.re.test(x.c));
+  const [q] = pickQuotes(items, 1, M.used || new Set(), "neg");
+  return q || null;
+}
+
+function commentsTableHtml() {
+  const F = feedbackFor(view.scope, view.month);
+  if (!F) return `<section><h2>Guest comments</h2><p class="sub">No guest feedback imported for ${esc(periodText(view.month))}. Import the Medallia comment pull (.xlsx) with Import files, or add it as a sheet in the numbers workbook.</p></section>`;
+  const rows = F.rows.slice().sort((a, b) => b.d.localeCompare(a.d));
+  const tags = x => Object.entries(commentInfo(x).hits).map(([k, h]) => `<span class="tag ${h.pol}">${h.pol === "pos" ? "+" : "−"} ${esc(THEMES.find(t => t.key === k).label)}</span>`).join(" ");
+  const rate = v => v === null ? `<td class="none">—</td>` : `<td class="${v <= 6 ? "neg" : v >= 9 ? "" : "zero"}">${v}</td>`;
+  return `<section>
+    <h2>${esc(scopeShort(view.scope))} · ${esc(periodText(view.month))} guest comments</h2>
+    <p class="sub">${F.rows.length} responses, ${F.withC} with comments${F.left ? `; ${F.left} Choctaw Listens responses left out (include them in Edit)` : ""}. Ratings are 0–10; 0–6 is shown in red. Themes and their + / − are assigned automatically from each guest's ratings and wording, so use them as a guide.</p>
+    <div class="scroll"><table>
+      <thead><tr><th scope="col" class="l">Date</th><th scope="col" class="l stick">Location</th><th scope="col" class="l">Survey</th>${DRIVERS.map(d => `<th scope="col">${esc(d.label)}</th>`).join("")}<th scope="col" class="l">Found all?</th><th scope="col" class="l">Themes</th><th scope="col" class="l">Comment</th></tr></thead>
+      <tbody>${rows.map(x => `<tr><td class="l">${esc(dateText(x.d, true))}</td><th scope="row">${esc(x.name)}</th><td class="l region">${esc(x.type || "—")}</td>
+        ${DRIVERS.map(d => rate(x.r[d.key])).join("")}<td class="l">${x.found === true ? "Yes" : x.found === false ? `No${x.missing ? ` · ${esc(x.missing)}` : ""}` : "—"}</td>
+        <td class="l wrap tags">${tags(x)}</td><td class="l wrap">${x.c ? esc(x.c) : `<span class="none">No comment</span>`}</td></tr>`).join("")}</tbody>
+    </table></div>
+  </section>`;
+}
+
+/* =========================================================================
  * State
  * ========================================================================= */
 let feed = null;
@@ -584,6 +877,9 @@ function normalizeFeed(f, prev) {
   f.report = { preparedBy: "Guest Experience Team", ...base, ...(f.report || {}) };
   f.report.goals = { opwalk: 95, clu: 75, ...(base.goals || {}), ...((f.report && f.report.goals) || {}) };
   f.report.text = { ...(base.text || {}), ...((f.report && f.report.text) || {}) };
+  f.report.includeListens = !!(f.report.includeListens ?? base.includeListens);
+  f.feedback = f.feedback || (prev && prev.feedback) || {};
+  f.feedbackNotes = f.feedbackNotes || (prev && prev.feedbackNotes) || [];
   return f;
 }
 function save() {
@@ -704,7 +1000,8 @@ function buildModel(scope, m) {
   const sorted = ds.slice().sort((a, b) => b.v - a.v);
   const best = sorted[0] || null, worst = sorted.length > 1 ? sorted[sorted.length - 1] : null;
   const rows = monthRows(feed, m);
-  return { scope, m, idx, cur, ytd, prev, all, ge, kpis, quarters, series, pySeries, drivers: ds, best, worst, prevName, rows, many, ytdMonths };
+  const fb = feedbackFor(scope, m);
+  return { fb, scope, m, idx, cur, ytd, prev, all, ge, kpis, quarters, series, pySeries, drivers: ds, best, worst, prevName, rows, many, ytdMonths };
 }
 
 function autoInsights(M) {
@@ -725,7 +1022,8 @@ function autoInsights(M) {
   if (best) pos.push({ h: `${best.label} is the strongest driver`, d: `${fmt(best.v)} this month${vsAll(best)}` });
   if (worst) {
     const low = many ? mine.filter(r => r.drivers[worst.key] != null).sort((a, b) => a.drivers[worst.key] - b.drivers[worst.key]).slice(0, 3).map(r => [r.name, fmt(r.drivers[worst.key])]) : [];
-    opp.push({ h: `${worst.label} is the lowest driver`, d: `${fmt(worst.v)} this month${vsAll(worst)}${low.length ? ` Lowest: ${list(low)}.` : ""}` });
+    const lr = M.fb && M.fb.low[worst.key];
+    opp.push({ h: `${worst.label} is the lowest driver`, d: `${fmt(worst.v)} this month${vsAll(worst)}${low.length ? ` Lowest: ${list(low)}.` : ""}${lr && lr.rated ? ` ${lr.low} of ${lr.rated} guests rated it 0–6.` : ""}` });
   }
   if (many) {
     const below = mine.filter(r => r.vsGoal !== null && r.vsGoal < 0).sort((a, b) => a.vsGoal - b.vsGoal);
@@ -849,7 +1147,7 @@ function chartSvg(M) {
   let last = -1;
   cur.forEach((v, i) => { if (v !== null) { last = i; s += `<circle cx="${x(i)}" cy="${y(v)}" r="2.6" fill="#AB2328"/>`; } });
   if (last >= 0) {
-    const v = cur[last], above = py[last] === null || v >= py[last];
+    const v = cur[last], above = py[last] === null || v >= py[last] || y(v) + 15 > H - B - 4;
     s += `<circle cx="${x(last)}" cy="${y(v)}" r="4.2" fill="#AB2328" stroke="#fff" stroke-width="1.5"/><text x="${x(last) + (last === 0 ? 8 : 0)}" y="${above ? y(v) - 8 : y(v) + 15}" text-anchor="${last === 0 ? "start" : "middle"}" font-size="10.5" font-weight="600" fill="#AB2328">${fmt(v)}</text>`;
   }
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Retail NPS by month, ${fyText(feed.fy)} compared with ${prevFy()}">${s}</svg>`;
@@ -895,7 +1193,8 @@ function footHtml(M, side) {
   const fy = fyText(feed.fy);
   const notes = side === "front"
     ? `Sources: Medallia (Retail NPS and drivers); OpWalk and Choctaw language observation logs. FY runs Oct–Sep. Retail NPS, quarters, FYTD and roll-ups are weighted by responses; ${prevFy()} quarter values average the monthly results. Status compares the month with the ${fy} goal. Fewer than ${LOW_SAMPLE} responses is a low sample.`
-    : `OpWalk goal ${fmt(numOf(feed.report.goals.opwalk), true)} and Choctaw Language Utilization goal ${fmt(numOf(feed.report.goals.clu), true)} are division goals set in this report, not in the workbook. Strategic Alignment 2026–2030: Best in Class · Service Excellence; Culture and Sovereignty · Cultural Heritage and Language.`;
+    : `OpWalk goal ${fmt(numOf(feed.report.goals.opwalk), true)} and Choctaw Language Utilization goal ${fmt(numOf(feed.report.goals.clu), true)} are division goals set in this report, not in the workbook. Strategic Alignment 2026–2030: Best in Class · Service Excellence; Culture and Sovereignty · Cultural Heritage and Language.`
+    + (M.fb ? " Guest Comments: themes and tone are assigned automatically from each guest's ratings and wording; quotes are verbatim." : "");
   return `<footer class="sheet-foot"><div class="notes">${esc(notes)}</div><div class="right"><span>${side === "front" ? "Continued on back →" : esc(HEADER_LINE)}</span><img src="${LOGO_OE}" alt="Choctaw Nation Operational Excellence"></div></footer>`;
 }
 function scorecardHtml(M) {
@@ -906,31 +1205,32 @@ function scorecardHtml(M) {
   const tr = (cls, rank, name, r) => `<tr class="${cls}"><td class="${rank ? "" : "none"}">${rank || "—"}</td><th scope="row">${esc(name)}${r.responses !== null && r.responses > 0 && r.responses < LOW_SAMPLE ? `<span class="low-tag">low sample</span>` : ""}</th>
     <td class="${r.responses ? "" : "none"}">${r.responses ? r.responses.toLocaleString() : "—"}</td>${cell(r.nps)}${cell(r.goal)}<td class="${deltaClass(r.vsGoal)}">${fmtDelta(r.vsGoal)}</td>
     ${DRIVERS.map((d, i) => cell(r.drivers[d.key], false, i ? "" : "sep")).join("")}${cell(r.clu, true, "sep")}${cell(r.opwalk, true)}</tr>`;
-  return `<section class="sec"><h2><span class="num">5</span>Location Scorecard<span class="hint">${esc(scopeShort(setScope))} · ${esc(monYear(M.m))} · ranked by Retail NPS across all locations</span></h2>
+  return `<section class="sec"><h2><span class="num">${M.nums.score}</span>Location Scorecard<span class="hint">${esc(scopeShort(setScope))} · ${esc(monYear(M.m))} · ranked by Retail NPS across all locations</span></h2>
     <table><thead><tr><th>Rank</th><th class="l">Location</th><th>Resp.</th><th>Retail NPS</th><th>${fyText(feed.fy)} goal</th><th>vs goal</th>
       ${DRIVERS.map((d, i) => `<th class="${i ? "" : "sep"}">${d.label}</th>`).join("")}<th class="sep">Language</th><th>OpWalk</th></tr></thead>
     <tbody>${rows.map(r => tr(!M.many && r.key === M.scope ? "me" : "", r.rank, r.name, r)).join("")}
       ${tr("total", "", scopeShort(setScope), { responses: t.responses, nps: t.nps, goal: tg ? tg.goal : null, vsGoal: diff(t.nps, tg ? tg.goal : null), drivers: t.drivers, clu: t.clu, opwalk: t.opwalk })}</tbody></table>
   </section>`;
 }
-function opwalkHtml(M) {
+function opwalkHtml(M, level = 0) {
   const goal = numOf(feed.report.goals.opwalk), walks = M.cur.walks.slice();
-  if (!walks.length) return `<section class="sec"><h2><span class="num">6</span>OpWalk Results</h2><p class="none">No OpWalks recorded for ${esc(monYear(M.m))}.</p></section>`;
+  if (!walks.length) return `<section class="sec"><h2><span class="num">${M.nums.op}</span>OpWalk Results</h2><p class="none">No OpWalks recorded for ${esc(monYear(M.m))}.</p></section>`;
   const met = walks.filter(w => goal !== null && diff(w.score, goal) >= 0).length;
   const chip = w => `<span class="chip ${statusOf(w.score, goal) || ""}">${M.many ? esc(w.name) + " · " : ""}${esc(dateText(w.date, true))} · <b>${fmt(w.score, true)}</b></span>`;
-  const shown = M.many ? walks.sort((a, b) => a.score - b.score).slice(0, 8) : walks.sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  return `<section class="sec"><h2><span class="num">6</span>OpWalk Results<span class="hint">${walks.length} ${walks.length === 1 ? "walk" : "walks"} · ${met} at or above the ${fmt(goal, true)} goal${M.many ? " · lowest walks shown" : ""}</span></h2>
+  const shown = M.many ? walks.sort((a, b) => a.score - b.score).slice(0, level >= 2 ? 5 : 8) : walks.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  return `<section class="sec"><h2><span class="num">${M.nums.op}</span>OpWalk Results<span class="hint">${walks.length} ${walks.length === 1 ? "walk" : "walks"} · ${met} at or above the ${fmt(goal, true)} goal${M.many ? " · lowest walks shown" : ""}</span></h2>
     <div class="chips">${shown.map(chip).join("")}</div></section>`;
 }
-function focusHtml(M) {
+function focusHtml(M, level = 0) {
   const lines = typed("focus"), auto = autoFocus(M);
   let body;
   if (lines) body = `<b class="h">${esc(lines[0])}</b>${lines.length > 1 ? `<ol>${lines.slice(1).map(l => `<li>${esc(l)}</li>`).join("")}</ol>` : ""}`;
-  else if (auto) body = `<b class="h">${esc(auto.h)}</b><ol>${auto.items.map(l => `<li>${esc(l)}</li>`).join("")}</ol><div class="measure"><b>Measure:</b> ${esc(auto.measure)}</div>`;
+  else if (auto) body = `<b class="h">${esc(auto.h)}</b><ol>${auto.items.map(l => `<li>${esc(l)}</li>`).join("")}</ol><div class="measure"><b>Measure:</b> ${esc(auto.measure)}</div>`
+    + ((q => q && level <= 1 ? `<div class="measure"><b>In guests' words:</b> “${esc(q.q)}”${M.many ? ` · ${esc(q.x.name)}` : ""}</div>` : "")(watchQuote(M)));
   else body = `<span class="none">No driver scores for this location this month. Type a focus in Edit.</span>`;
   const notes = typed("notes");
-  return `<section class="sec"><h2><span class="num">7</span>Focus for the Next 30 Days</h2><div class="focus">${body}</div></section>
-    ${notes ? `<section class="sec"><h2><span class="num">8</span>Recognition and Notes</h2><div class="focus"><ul>${notes.map(l => `<li>${esc(l)}</li>`).join("")}</ul></div></section>` : ""}`;
+  return `<section class="sec"><h2><span class="num">${M.nums.focus}</span>Focus for the Next 30 Days</h2><div class="focus">${body}</div></section>
+    ${notes ? `<section class="sec"><h2><span class="num">${M.nums.notes}</span>Recognition and Notes</h2><div class="focus"><ul>${notes.map(l => `<li>${esc(l)}</li>`).join("")}</ul></div></section>` : ""}`;
 }
 function renderSheets() {
   const M = buildModel(view.scope, view.month);
@@ -938,8 +1238,23 @@ function renderSheets() {
     <div class="sheet-label">Front</div>
     <article class="sheet" id="front" aria-label="Front page">${headHtml(M, "Front")}${kpisHtml(M)}${calloutsHtml(M)}${npsReviewHtml(M)}${driversHtml(M)}${insightsHtml(M)}${footHtml(M, "front")}</article>
     <div class="sheet-label">Back</div>
-    <article class="sheet" id="back" aria-label="Back page">${headHtml(M, "Back")}${scorecardHtml(M)}${opwalkHtml(M)}${focusHtml(M)}${footHtml(M, "back")}</article>`;
+    <article class="sheet" id="back" aria-label="Back page"></article>`;
+  // Guest comments shed detail (quotes, then lists) until the back page fits on one sheet.
+  const back = $("back");
+  for (let level = 0; level <= 4; level++) {
+    back.classList.toggle("tight", level >= 2);
+    back.innerHTML = backHtml(M, level);
+    if (back.scrollHeight - back.clientHeight <= 1) break;
+  }
   layout();
+}
+function backHtml(M, level) {
+  let n = 5;
+  M.used = new Set();
+  M.nums = { score: n++ };
+  if (M.fb) M.nums.fb = n++;
+  Object.assign(M.nums, { op: n++, focus: n++, notes: n++ });
+  return `${headHtml(M, "Back")}${scorecardHtml(M)}${commentsHtml(M, level)}${opwalkHtml(M, level)}${focusHtml(M, level)}${footHtml(M, "back")}`;
 }
 function layout() {
   const box = $("sheets");
@@ -960,7 +1275,7 @@ function layout() {
  * Editor
  * ========================================================================= */
 function renderEditor() {
-  const t = feed.report.text[textKey()] || {}, auto = autoInsights(buildModel(view.scope, view.month));
+  const t = feed.report.text[textKey()] || {}, EM = buildModel(view.scope, view.month), auto = autoInsights(EM);
   const ph = items => items.map(i => `${i.h} | ${i.d}`).join("\n");
   const area = (field, label, placeholder) => `<div class="f"><label for="t_${field}">${label}</label><textarea id="t_${field}" data-text="${field}" placeholder="${esc(placeholder)}">${esc(t[field] || "")}</textarea></div>`;
   $("editor").innerHTML = `
@@ -971,12 +1286,14 @@ function renderEditor() {
       <div class="f"><label for="e_clu">Language goal %</label><input id="e_clu" type="number" step="0.1" data-goal="clu" value="${esc(feed.report.goals.clu ?? "")}"></div>
     </div>
     <p>Retail NPS goals come from the workbook's goals sheet.</p>
+    <label class="f" style="flex-direction:row;align-items:center;gap:8px;font-weight:400"><input type="checkbox" id="e_listens" data-flag="includeListens" style="width:auto"${feed.report.includeListens ? " checked" : ""}> Include Choctaw Listens responses in Guest Comments</label>
     <hr>
     <h2>${esc(scopeShort(view.scope))} · ${esc(monYear(view.month))}</h2>
     <p>Leave a box blank to use the automated text. One line per item; put the headline before a <b>|</b> and the detail after it.</p>
     ${area("pos", "Key Positive Trends", ph(auto.pos))}
     ${area("opp", "Key Improvement Opportunities", ph(auto.opp))}
     ${area("focus", "Focus for the Next 30 Days", "First line is the headline, each following line is an action.")}
+    ${EM.fb ? area("fbsum", "Guest Comments summary", feedbackSummary(EM.fb, EM)) : ""}
     ${area("notes", "Recognition and Notes (optional)", "One line per note, e.g. a team member named in guest comments.")}
     <hr>
     <button type="button" class="btn quiet" id="jsonBtn">Export data (JSON)</button>
@@ -986,6 +1303,7 @@ function renderEditor() {
 }
 $("editor").addEventListener("input", e => {
   const el = e.target;
+  if (el.dataset.flag) { feed.report[el.dataset.flag] = el.checked; save(); render(); return; }
   if (el.dataset.set) feed.report[el.dataset.set] = el.value;
   else if (el.dataset.goal) feed.report.goals[el.dataset.goal] = el.value === "" ? null : Number(el.value);
   else if (el.dataset.text) { const k = textKey(); (feed.report.text[k] || (feed.report.text[k] = {}))[el.dataset.text] = el.value; }
@@ -1089,14 +1407,15 @@ function goalsHtml() {
 
 function renderData() {
   const loaded = loadedMonths(), fy = fyText(feed.fy);
-  const tabs = [["results", "Monthly results"], ["opwalks", "OpWalk log"], ["goals", `${fy} goals`]];
-  const warn = feed.notes.filter(n => n.warn).length;
+  const tabs = [["results", "Monthly results"], ["opwalks", "OpWalk log"], ["comments", "Guest comments"], ["goals", `${fy} goals`]];
+  const notes = [...feed.notes, ...(feed.feedbackNotes || [])];
+  const warn = notes.filter(n => n.warn).length;
   if (!view.month && view.tab !== "goals") view.tab = "goals";
   $("dataView").innerHTML = `<div class="data">
-    <details class="notes"${warn ? " open" : ""}><summary>Import notes for ${esc(feed.fileName)} (${feed.notes.length})${warn ? ` · ${warn} to check` : ""}</summary>
-      <ul>${feed.notes.map(n => `<li class="${n.warn ? "warn" : ""}">${esc(n.text)}</li>`).join("")}</ul></details>
+    <details class="notes"${warn ? " open" : ""}><summary>Import notes for ${esc(feed.fileName)} (${notes.length})${warn ? ` · ${warn} to check` : ""}</summary>
+      <ul>${notes.map(n => `<li class="${n.warn ? "warn" : ""}">${esc(n.text)}</li>`).join("")}</ul></details>
     <div class="controls"><div><span class="seg-label">Table</span><div class="seg" id="tabSeg">${tabs.map(([k, l]) => `<button type="button" data-tab="${k}" aria-pressed="${view.tab === k}"${k !== "goals" && !loaded.length ? " disabled" : ""}>${esc(l)}</button>`).join("")}</div></div></div>
-    ${view.tab === "goals" ? goalsHtml() : view.tab === "opwalks" ? opwalksHtml() : resultsHtml()}</div>`;
+    ${view.tab === "goals" ? goalsHtml() : view.tab === "opwalks" ? opwalksHtml() : view.tab === "comments" ? commentsTableHtml() : resultsHtml()}</div>`;
   $("tabSeg").addEventListener("click", e => { const b = e.target.closest("button[data-tab]"); if (b) { view.tab = b.dataset.tab; render(); } });
   const head = $("resultsHead");
   if (head) head.addEventListener("click", e => {
@@ -1119,14 +1438,15 @@ function render() {
     $("importArea").innerHTML = `
       <div class="drop">
         <h2>Import the monthly numbers workbook</h2>
-        <p>Drop the Retail Numbers Feed (.xlsx) anywhere on this page, or choose it from your computer. The report for every location, region and the division is built from it. The workbook is read in this browser only; nothing is uploaded.</p>
-        <button type="button" class="btn" id="chooseBtn">Choose workbook</button>
+        <p>Drop the Retail Numbers Feed (.xlsx) anywhere on this page, or choose it from your computer. Add the Medallia guest feedback pull too, as a second file or as a sheet in the workbook, to get the Guest Comments summary. The report for every location, region and the division is built from them. Files are read in this browser only; nothing is uploaded.</p>
+        <button type="button" class="btn" id="chooseBtn">Choose files</button>
       </div>
       <div class="expects">
         <div><h3>Goals sheet</h3><p>A sheet with “Goals” in its name, such as <code>FY27GOALS</code>: one row per Travel Plaza plus Overall, South, Central and North, with last fiscal year's monthly Retail NPS and the new goal.</p></div>
         <div><h3>Medallia</h3><p>On each month sheet (<code>OCT</code> to <code>SEP</code>): Unit, # of records, Retail NPS and the five driver scores.</p></div>
         <div><h3>Choctaw Language Utilization</h3><p>On each month sheet: Location, Observations and Language Frequency. The percentage is recalculated from the two counts.</p></div>
         <div><h3>Retail OpWalks</h3><p>On each month sheet: Date, Score-Percent and Location, one row per walk. A location's score is the average of its walks.</p></div>
+        <div><h3>Guest feedback (optional)</h3><p>The Medallia comment pull: Response Date, Location, the reasons-for-your-score comment, the 0–10 driver ratings, “Did you find everything” and Survey Type. Import it as its own file or paste it into the workbook as a sheet.</p></div>
       </div>`;
     $("chooseBtn").addEventListener("click", () => $("fileInput").click());
     return;
@@ -1156,7 +1476,7 @@ $("modeSeg").addEventListener("click", e => { const b = e.target.closest("button
 $("scopeSel").addEventListener("change", e => { view.scope = e.target.value; render(); });
 $("monthSel").addEventListener("change", e => { view.month = e.target.value; render(); });
 $("printBtn").addEventListener("click", () => { if (view.mode === "data") { view.mode = "report"; render(); } window.print(); });
-$("fileInput").addEventListener("change", e => { if (e.target.files[0]) importFile(e.target.files[0]); e.target.value = ""; });
+$("fileInput").addEventListener("change", e => { importFiles(e.target.files); e.target.value = ""; });
 window.addEventListener("resize", layout);
 
 /* =========================================================================
@@ -1165,20 +1485,50 @@ window.addEventListener("resize", layout);
 const ERRORS = {
   NOT_XLSX: "That file isn't an Excel .xlsx workbook. In Excel or Numbers, save or export it as .xlsx and import it again.",
   OLD_BROWSER: "This browser can't open .xlsx files here. Use a current version of Chrome, Edge, Safari or Firefox.",
-  NO_FEED: "The workbook opened, but it has no goals sheet and no month sheets (OCT to SEP) with a “Unit” heading. Check that it's the Retail Numbers Feed."
+  NO_FEED: "The workbook opened, but it has no goals sheet, no month sheets (OCT to SEP) with a “Unit” heading and no guest feedback sheet with a “Response Date” heading. Check that it's the Retail Numbers Feed or the Medallia feedback pull."
 };
-async function importFile(file) {
+let pendingFeedback = null;   // feedback imported before the numbers workbook
+// Accepts the numbers workbook, the guest feedback pull, or both, in any order.
+async function importFiles(list) {
+  const files = Array.from(list || []);
+  if (!files.length) return;
   $("errorArea").innerHTML = "";
-  try {
-    feed = normalizeFeed(parseFeed(await readXlsx(await file.arrayBuffer()), file.name), feed);
+  const errors = [], fbs = [];
+  let numbers = null;
+  for (const file of files) {
+    try {
+      const book = await readXlsx(await file.arrayBuffer());
+      const fb = parseFeedback(book, file.name);
+      let f = null;
+      try { f = parseFeed(book, file.name); } catch (e) { if (!(e.message === "NO_FEED" && fb)) throw e; }
+      if (f) numbers = f;
+      if (fb) fbs.push(fb);
+    } catch (err) {
+      console.error(err);
+      errors.push(`<div class="error"><strong>${esc(file.name)} wasn't imported.</strong> ${esc(ERRORS[err.message] || "The workbook couldn't be read. It may be damaged or password-protected.")}${feed ? " The previous import is still shown." : ""}</div>`);
+    }
+  }
+  if (numbers) {
+    feed = normalizeFeed(numbers, feed);
     view.month = null;
     if (view.mode === "data") view.mode = "report";
-    save();
-    render();
-  } catch (err) {
-    console.error(err);
-    $("errorArea").innerHTML = `<div class="error"><strong>${esc(file.name)} wasn't imported.</strong> ${esc(ERRORS[err.message] || "The workbook couldn't be read. It may be damaged or password-protected.")}${feed ? " The previous import is still shown." : ""}</div>`;
+    if (pendingFeedback) { mergeFeedback(feed, pendingFeedback); pendingFeedback = null; }
   }
+  let info = "";
+  if (fbs.length) {
+    if (feed) {
+      fbs.forEach(fb => mergeFeedback(feed, fb));
+      const ms = MONTHS.filter(m => feed.months[m] && fbs.some(fb => fb.rows.some(x => MONTH_SHORT[new Date(x.d).getUTCMonth()].toLowerCase() === m)));
+      if (!numbers && ms.length) view.month = ms[ms.length - 1];
+      if (!numbers && view.mode === "data") view.tab = "comments";
+    } else {
+      pendingFeedback = fbs[fbs.length - 1];
+      info = `<div class="info"><strong>Guest feedback read: ${pendingFeedback.rows.length} responses.</strong> Now import the Retail Numbers Feed workbook to build the report.</div>`;
+    }
+  }
+  if (feed && (numbers || fbs.length)) save();
+  $("errorArea").innerHTML = errors.join("") + info;
+  render();
 }
 function download(text, name, type) {
   const a = document.createElement("a");
@@ -1206,7 +1556,7 @@ window.addEventListener("dragleave", e => { if (hasFiles(e) && --dragDepth <= 0)
 window.addEventListener("drop", e => {
   if (!hasFiles(e)) return;
   e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging");
-  if (e.dataTransfer.files[0]) importFile(e.dataTransfer.files[0]);
+  importFiles(e.dataTransfer.files);
 });
 
 (function load() {

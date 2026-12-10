@@ -4,7 +4,7 @@ A home base for designing Choctaw Nation of Oklahoma (CNO) materials: decks, han
 
 **Monthly Retail Guest Experience report:** open [`dashboards/retail-guest-experience.html`](dashboards/retail-guest-experience.html) — guide in [`dashboards/retail-guest-experience.md`](dashboards/retail-guest-experience.md).
 
-**Retail Voice of the Guest report (front & back):** open [`dashboards/retail-voice-of-guest.html`](dashboards/retail-voice-of-guest.html) and import the monthly numbers workbook (.xlsx) — guide in [`dashboards/retail-voice-of-guest.md`](dashboards/retail-voice-of-guest.md).
+**Retail Voice of the Guest report (front & back):** open [`dashboards/retail-voice-of-guest.html`](dashboards/retail-voice-of-guest.html) and import the monthly numbers workbook (.xlsx), plus the Medallia guest feedback pull for a comments summary — guide in [`dashboards/retail-voice-of-guest.md`](dashboards/retail-voice-of-guest.md).
 
 **Gaming Voice of the Guest summary (front & back):** open [`dashboards/gaming-voice-of-guest.html`](dashboards/gaming-voice-of-guest.html) — guide in [`dashboards/gaming-voice-of-guest.md`](dashboards/gaming-voice-of-guest.md).
 
@@ -28,7 +28,7 @@ choctaw-nation/
 ├── dashboards/
 │   ├── retail-guest-experience.html   Monthly Retail GX Performance Summary (self-contained)
 │   ├── retail-guest-experience.md     How to use it + KPI calculation standards
-│   ├── retail-voice-of-guest.html     Monthly Retail VoG report, front & back, built from the numbers workbook (self-contained)
+│   ├── retail-voice-of-guest.html     Monthly Retail VoG report, front & back, built from the numbers workbook + guest feedback pull (self-contained)
 │   ├── retail-voice-of-guest.md       How to use it + calculation rules
 │   ├── gaming-voice-of-guest.html     Gaming VoG one-page summary, front & back (self-contained)
 │   └── gaming-voice-of-guest.md       How to use it + calculation rules
